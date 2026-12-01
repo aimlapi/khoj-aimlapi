@@ -4,6 +4,7 @@ import logging
 import os
 from collections import defaultdict
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
+from urllib.parse import urlparse
 
 import aiohttp
 from bs4 import BeautifulSoup
@@ -46,6 +47,14 @@ FIRECRAWL_API_KEY = os.getenv("FIRECRAWL_API_KEY")
 SEARXNG_URL = os.getenv("KHOJ_SEARXNG_URL")
 # Exa API credentials
 EXA_API_KEY = os.getenv("EXA_API_KEY")
+# AI/ML API Toolbox configurations
+AIMLAPI_API_KEY = os.getenv("AIMLAPI_API_KEY")
+AIMLAPI_TOOLS_URL = "https://tools.aimlapi.com"
+AIMLAPI_TOOLS_HOST = "tools.aimlapi.com"
+AIMLAPI_SEARCH_TOOL = "search1api/search"
+# Upper bound on the cost of a single search, in USD
+AIMLAPI_SEARCH_MAX_COST_USD = 0.01
+AIMLAPI_READ_WEBPAGE_TOOL = "mrscraper/scrape-markdown"
 
 # Whether to automatically read web pages from search results
 AUTO_READ_WEBPAGE = is_env_var_true("KHOJ_AUTO_READ_WEBPAGE")
@@ -114,6 +123,9 @@ async def search_online(
     if SEARXNG_URL:
         search_engine = "Searxng"
         search_engines.append((search_engine, search_with_searxng))
+    if AIMLAPI_API_KEY:
+        search_engine = "AIMLAPI"
+        search_engines.append((search_engine, search_with_aimlapi))
 
     if send_status_func:
         subqueries_str = "\n- " + "\n- ".join(subqueries)
@@ -437,6 +449,79 @@ async def search_with_serper(query: str, location: LocationData) -> Tuple[str, D
             return query, extracted_search_result
 
 
+async def run_aimlapi_tool(
+    tool: str,
+    tool_input: Dict[str, Any],
+    api_key: str,
+    api_url: str = AIMLAPI_TOOLS_URL,
+    max_cost_usd: Optional[float] = None,
+) -> Dict:
+    """
+    Run a tool on the AI/ML API Toolbox and return its output.
+
+    The API key is only ever sent to https://tools.aimlapi.com. Redirects are not followed,
+    so the key cannot leak to another host.
+    """
+    parsed_url = urlparse(api_url or "")
+    if parsed_url.scheme != "https" or parsed_url.hostname != AIMLAPI_TOOLS_HOST:
+        raise ValueError(f"AI/ML API tools can only be called at {AIMLAPI_TOOLS_URL}")
+
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
+    payload: Dict[str, Any] = {"tool": tool, "input": tool_input}
+    if max_cost_usd is not None:
+        payload["max_cost_usd"] = max_cost_usd
+    async with aiohttp.ClientSession() as session:
+        async with session.post(
+            f"{AIMLAPI_TOOLS_URL}/v1/tools/run",
+            json=payload,
+            headers=headers,
+            timeout=WEBPAGE_REQUEST_TIMEOUT,
+            allow_redirects=False,
+        ) as response:
+            response.raise_for_status()
+            if response.status != 200:
+                raise ValueError(f"Unexpected response status {response.status} from AI/ML API tools")
+            response_json = await response.json()
+
+    if response_json.get("is_error") or response_json.get("status") != "completed":
+        raise ValueError(f"AI/ML API tool {tool} did not complete: {response_json.get('status')}")
+    return response_json.get("output") or {}
+
+
+async def search_with_aimlapi(query: str, location: LocationData) -> Tuple[str, Dict[str, List[Dict]]]:
+    """
+    Search the web via the AI/ML API Toolbox.
+
+    Args:
+        query: The search query string
+        location: Location data for geolocation-based search
+
+    Returns:
+        Tuple containing the original query and a dictionary of search results
+    """
+    try:
+        output = await run_aimlapi_tool(
+            AIMLAPI_SEARCH_TOOL,
+            {"query": query, "max_results": 10},
+            AIMLAPI_API_KEY,
+            max_cost_usd=AIMLAPI_SEARCH_MAX_COST_USD,
+        )
+    except Exception as e:
+        logger.error(f"Error searching with AI/ML API: {str(e)}")
+        return query, {}
+
+    # Transform the search response to match the expected format
+    organic_results = [
+        {"title": item.get("title"), "link": item.get("link"), "snippet": item.get("snippet")}
+        for item in output.get("results") or []
+        if item.get("link")
+    ]
+    if is_none_or_empty(organic_results):
+        return query, {}
+
+    return query, {"organic": organic_results}
+
+
 async def read_webpages(
     query: str,
     conversation_history: List[ChatMessageModel],
@@ -511,6 +596,8 @@ async def scrape_webpage(url, scraper_type=None, api_key=None, api_url=None) -> 
         return await read_webpage_with_olostep(url, api_key, api_url)
     elif scraper_type == WebScraper.WebScraperType.EXA:
         return await read_webpage_with_exa(url, api_key, api_url)
+    elif scraper_type == WebScraper.WebScraperType.AIMLAPI:
+        return await read_webpage_with_aimlapi(url, api_key, api_url)
     else:
         return await read_webpage_at_url(url)
 
@@ -624,6 +711,11 @@ async def read_webpage_with_exa(web_url: str, api_key: str, api_url: str) -> str
             response.raise_for_status()
             response_json = await response.json()
             return response_json["results"][0]["text"]
+
+
+async def read_webpage_with_aimlapi(web_url: str, api_key: str, api_url: str = AIMLAPI_TOOLS_URL) -> str:
+    output = await run_aimlapi_tool(AIMLAPI_READ_WEBPAGE_TOOL, {"url": web_url}, api_key, api_url)
+    return output["markdown"]
 
 
 async def read_webpage_with_firecrawl(web_url: str, api_key: str, api_url: str) -> str:

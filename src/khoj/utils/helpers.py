@@ -817,6 +817,7 @@ def is_web_search_enabled():
             "EXA_API_KEY",
             "FIRECRAWL_API_KEY",
             "KHOJ_SEARXNG_URL",
+            "AIMLAPI_API_KEY",
         ]
     )
 

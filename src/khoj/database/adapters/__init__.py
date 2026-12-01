@@ -1531,6 +1531,15 @@ class ConversationAdapters:
                         api_url=api_url,
                     )
                 )
+            if os.getenv("AIMLAPI_API_KEY"):
+                enabled_scrapers.append(
+                    WebScraper(
+                        type=WebScraper.WebScraperType.AIMLAPI,
+                        name=WebScraper.WebScraperType.AIMLAPI.capitalize(),
+                        api_key=os.getenv("AIMLAPI_API_KEY"),
+                        api_url="https://tools.aimlapi.com",
+                    )
+                )
             # Only enable the direct web page scraper by default in self-hosted single user setups.
             # Useful for reading webpages on your intranet.
             if state.anonymous_mode or in_debug_mode():

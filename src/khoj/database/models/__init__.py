@@ -394,6 +394,7 @@ class WebScraper(DbBaseModel):
         FIRECRAWL = "Firecrawl"
         OLOSTEP = "Olostep"
         EXA = "Exa"
+        AIMLAPI = "AIMLAPI", "AI/ML API"
         DIRECT = "Direct"
 
     name = models.CharField(
@@ -438,6 +439,8 @@ class WebScraper(DbBaseModel):
                 self.api_url = os.getenv("OLOSTEP_API_URL", "https://agent.olostep.com/olostep-p2p-incomingAPI")
             elif self.type == self.WebScraperType.EXA:
                 self.api_url = os.getenv("EXA_API_URL", "https://api.exa.ai")
+            elif self.type == self.WebScraperType.AIMLAPI:
+                self.api_url = "https://tools.aimlapi.com"
         if self.api_key is None:
             if self.type == self.WebScraperType.FIRECRAWL:
                 self.api_key = os.getenv("FIRECRAWL_API_KEY")
@@ -451,6 +454,12 @@ class WebScraper(DbBaseModel):
                 self.api_key = os.getenv("EXA_API_KEY")
                 if self.api_key is None:
                     error["api_key"] = "Set API key to use Exa. Get API key from https://exa.ai/."
+            elif self.type == self.WebScraperType.AIMLAPI:
+                self.api_key = os.getenv("AIMLAPI_API_KEY")
+                if self.api_key is None:
+                    error["api_key"] = "Set API key to use AI/ML API. Get API key from https://aimlapi.com/app/keys."
+        if self.type == self.WebScraperType.AIMLAPI and self.api_url != "https://tools.aimlapi.com":
+            error["api_url"] = "AI/ML API web scraper only supports https://tools.aimlapi.com."
         if error:
             raise ValidationError(error)
 
