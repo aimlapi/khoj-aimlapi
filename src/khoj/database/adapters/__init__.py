@@ -1535,7 +1535,7 @@ class ConversationAdapters:
                 enabled_scrapers.append(
                     WebScraper(
                         type=WebScraper.WebScraperType.AIMLAPI,
-                        name=WebScraper.WebScraperType.AIMLAPI.capitalize(),
+                        name="AI/ML API",
                         api_key=os.getenv("AIMLAPI_API_KEY"),
                         api_url="https://tools.aimlapi.com",
                     )
